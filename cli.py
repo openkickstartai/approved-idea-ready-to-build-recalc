@@ -2,11 +2,11 @@
 """ReCalc CLI - Analyze Python scripts for redundant computations."""
 import argparse
 import ast
-import json
 import sys
 from pathlib import Path
 
 from recalc import RedundancyTracker
+from report_formatter import format_text, format_json, format_sarif
 
 
 class _Injector(ast.NodeTransformer):
@@ -36,11 +36,19 @@ def main():
         description="Detect redundant computations in Python code",
     )
     parser.add_argument("script", help="Python script to analyze")
+    parser.add_argument("--format", dest="fmt", choices=["text", "json", "sarif"],
+                        default="text", help="Output format (default: text)")
     parser.add_argument("--json", dest="as_json", action="store_true",
-                        help="Output JSON report")
+                        help="Output JSON report (shortcut for --format json)")
     parser.add_argument("--threshold", type=int, default=1,
                         help="Min redundant calls to report (default: 1)")
+    parser.add_argument("--output", "-o", dest="output_file", default=None,
+                        help="Write report to file instead of stdout")
     args = parser.parse_args()
+
+    # --json is a legacy shortcut for --format json
+    if args.as_json:
+        args.fmt = "json"
 
     path = Path(args.script)
     if not path.exists():
@@ -57,10 +65,21 @@ def main():
           "__builtins__": __builtins__}
     exec(compile(tree, str(path), "exec"), ns)
 
-    if args.as_json:
-        print(json.dumps(tracker.report(args.threshold), indent=2))
+    report_data = tracker.report(threshold=args.threshold)
+
+    formatters = {
+        "text": format_text,
+        "json": format_json,
+        "sarif": format_sarif,
+    }
+    output = formatters[args.fmt](report_data, str(path))
+
+    if args.output_file:
+        out_path = Path(args.output_file)
+        out_path.write_text(output, encoding="utf-8")
+        print(f"Report written to {out_path}", file=sys.stderr)
     else:
-        tracker.print_report(args.threshold)
+        print(output)
 
 
 if __name__ == "__main__":
